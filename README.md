@@ -45,15 +45,33 @@ Cursor 和 WorkBuddy **都会在本机落 jsonl**，但路径、目录布局、�
 - 本机小网站（浏览器打开）  
 - 打分：DeepSeek API（Key 由使用者配置）  
 
-## 当前代码
-
-已落地 **WorkBuddy 采集适配器**（扫描 + 解析 → 归一会话）。本机库 / 宿主 / 界面尚未开始。
+## 怎么跑
 
 ```bash
 pnpm install
 pnpm test
 pnpm typecheck
+
+# 可选：DeepSeek 自动打分
+export DEEPSEEK_API_KEY=sk-...
+
+pnpm start
+# 打开 http://127.0.0.1:8787
+# 本机库默认：~/.coding-agent-observability/store.sqlite
 ```
+
+环境变量：
+
+| 变量 | 作用 |
+| --- | --- |
+| `DEEPSEEK_API_KEY` | 导入后自动打分；不设也能导入 |
+| `CAO_STORE_PATH` | 覆盖本机库路径 |
+| `WORKBUDDY_CONFIG_DIR` | 覆盖 WorkBuddy 根目录（默认 `~/.workbuddy`） |
+| `PORT` | 宿主端口（默认 `8787`） |
+
+## 当前代码
+
+已落地 v1 本机宿主：WorkBuddy 采集适配器 → 本机 SQLite 库 → 导入/时间线界面 → 打码后 DeepSeek 打分 → 人改分 → 个人对比。Cursor 适配器仍延后。
 
 ## 文档
 

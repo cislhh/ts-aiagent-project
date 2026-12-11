@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>编码代理可观测性</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="top">
+      <h1>编码代理可观测性</h1>
+      <nav>
+        <button type="button" data-view="import" class="active">导入</button>
+        <button type="button" data-view="sessions">会话</button>
+        <button type="button" data-view="compare">对比</button>
+      </nav>
+    </header>
+
+    <main>
+      <section id="view-import" class="view">
+        <h2>扫描 WorkBuddy</h2>
+        <p class="hint">只读扫描本机目录，勾选后导入本机库。</p>
+        <div class="row">
+          <button type="button" id="refresh-candidates">刷新候选</button>
+          <button type="button" id="import-selected" class="primary">导入勾选</button>
+        </div>
+        <div id="candidates" class="list"></div>
+        <pre id="import-log" class="log"></pre>
+      </section>
+
+      <section id="view-sessions" class="view hidden">
+        <h2>已导入会话</h2>
+        <div class="split">
+          <div id="session-list" class="list"></div>
+          <div id="session-detail" class="detail">
+            <p class="hint">选左侧一条会话查看时间线与评分。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-compare" class="view hidden">
+        <h2>个人对比</h2>
+        <div class="row">
+          <label><input type="radio" name="window" value="all" checked /> 全部</label>
+          <label><input type="radio" name="window" value="7d" /> 近 7 天</label>
+          <label><input type="radio" name="window" value="30d" /> 近 30 天</label>
+          <button type="button" id="refresh-compare">刷新</button>
+        </div>
+        <div id="compare-stats" class="stats"></div>
+        <div id="compare-list" class="list"></div>
+      </section>
+    </main>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>
