@@ -45,6 +45,16 @@ Cursor 和 WorkBuddy **都会在本机落 jsonl**，但路径、目录布局、�
 - 本机小网站（浏览器打开）  
 - 打分：DeepSeek API（Key 由使用者配置）  
 
+## 当前代码
+
+已落地 **WorkBuddy 采集适配器**（扫描 + 解析 → 归一会话）。本机库 / 宿主 / 界面尚未开始。
+
+```bash
+pnpm install
+pnpm test
+pnpm typecheck
+```
+
 ## 文档
 
 | 文档 | 内容 |

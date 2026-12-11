@@ -156,27 +156,49 @@ Coding agent 已经能读文件、改代码、跑命令，但一次会话结束�
 
 ---
 
-## 5. 建议的内部会话形状（概念层）
+## 5. 内部会话形状（已敲定，2026-11-23）
 
-实现时可落成 TypeScript 类型；此处只定字段意图：
+实现时可落成 TypeScript 类型；字段意图如下。词汇见根目录 `GLOSSARY.md`（会话 / 时间线事件 / 评分）。
 
-- `id`：本系统 id  
-- `source`：`workbuddy` | `cursor` | …  
-- `externalId`：源侧会话 id  
-- `projectSlug` / `workspacePath`（能解析到就填）  
-- `title`  
-- `startedAt` / `endedAt`  
-- `timeline[]`：有序事件  
-  - `message`（role, text）  
-  - `tool_call`（name, args summary, callId）  
-  - `tool_result`（callId, status, output summary）  
-  - `file_touch`（path, op）——能从工具参数/快照推断则填  
-  - `usage`（tokens / 估算费用）  
-  - `outcome_signal`（如 Cursor `turn_ended` error）  
-- `score`：`{ value, tags[], rationale, by: 'ai'|'human', model? }`  
-- `importMeta`：原始路径、导入时间、适配器版本  
+### 5.1 会话（列表 / 卡片）
 
-原始 jsonl 可旁路存档（可选），**产品逻辑只信归一后的 Session**。
+| 字段 | 意图 |
+| --- | --- |
+| `id` | 本系统 id |
+| `source` | `workbuddy`（v1）；以后可加 `cursor` 等 |
+| `externalId` | 源侧会话 id |
+| `title` | 标题（可空） |
+| `workspacePath` | 工作区绝对路径（能解析到就填） |
+| `startedAt` / `endedAt` | 起止时间 |
+| `score` | 见下；未打分可为空 |
+| `importMeta` | 原始路径、导入时间、适配器版本 |
+
+`projectSlug` 若适配器能提供可作辅助，**对外/UI 优先 `workspacePath`**。
+
+### 5.2 时间线 `timeline[]`（详情，按时间有序）
+
+| 类型 | 字段意图 |
+| --- | --- |
+| `message` | `role`, `text` |
+| `tool_call` | `name`, `argsSummary`, `callId` |
+| `tool_result` | `callId`, `status`, `outputSummary` |
+| `file_touch` | `path`, `op`——能从工具参数/快照推断则填，推不出则无此条 |
+| `usage` | tokens / credit 等（源里有则填） |
+| `outcome_signal` | 成败线索（如错误文案）；没有则无 |
+
+**v1 明确不做：** 独立的 `reasoning` / 思考气泡（WorkBuddy 源里可有，适配器不写入时间线）。
+
+### 5.3 评分 `score`
+
+| 字段 | 意图 |
+| --- | --- |
+| `value` | 1–5 |
+| `tags` | 可多选：成功 / 翻车 / 太贵 / 跑偏 / 中途重来 / 可用但需手改 |
+| `rationale` | 一句话理由 |
+| `by` | `ai` \| `human`（人改过的为最终分） |
+| `model` | 可选 |
+
+原始 jsonl 可旁路存档（可选），**产品逻辑只信归一后的会话**。
 
 ---
 
