@@ -1,4 +1,4 @@
-import type { Score, ScoreTag } from "../session/types.js";
+import { SCORE_TAGS, type Score, type ScoreTag } from "../session/types.js";
 import type { StoredSession } from "../store/index.js";
 import { redactText } from "../redact/index.js";
 
@@ -12,18 +12,9 @@ export type ScoreSessionOptions = {
   endpoint?: string;
 };
 
-const TAGS: ScoreTag[] = [
-  "成功",
-  "翻车",
-  "太贵",
-  "跑偏",
-  "中途重来",
-  "可用但需手改",
-];
-
 function timelineDigest(session: StoredSession): string {
   const lines: string[] = [];
-  for (const event of session.timeline.slice(0, 80)) {
+  for (const event of session.timeline) {
     switch (event.type) {
       case "message":
         lines.push(`[${event.role}] ${event.text}`);
@@ -47,7 +38,8 @@ function timelineDigest(session: StoredSession): string {
         break;
     }
   }
-  return lines.join("\n");
+  const joined = lines.join("\n");
+  return joined.length > 60_000 ? `${joined.slice(0, 60_000)}…` : joined;
 }
 
 function parseScorePayload(text: string, model: string): Score {
@@ -65,7 +57,9 @@ function parseScorePayload(text: string, model: string): Score {
     throw new Error(`非法评分 value: ${String(raw.value)}`);
   }
   const tags = Array.isArray(raw.tags)
-    ? raw.tags.filter((t): t is ScoreTag => TAGS.includes(t as ScoreTag))
+    ? raw.tags.filter((t): t is ScoreTag =>
+        SCORE_TAGS.includes(t as ScoreTag),
+      )
     : [];
   const rationale =
     typeof raw.rationale === "string" && raw.rationale.trim()
@@ -92,11 +86,14 @@ export async function scoreSessionWithDeepSeek(
   const digest = redactText(timelineDigest(session), {
     homeDir: options.homeDir,
   });
+  const title = redactText(session.title ?? "(无)", {
+    homeDir: options.homeDir,
+  });
 
   const system = `你是编码代理会话评审员。根据时间线打分。
 尺子优先级：做完事 > 没搞砸 > 少走弯路 > 花费。
 只输出 JSON：{"value":1-5整数,"tags":[],"rationale":"一句话"}。
-tags 只能从这些里多选：${TAGS.join("、")}。`;
+tags 只能从这些里多选：${SCORE_TAGS.join("、")}。`;
 
   const res = await fetchImpl(endpoint, {
     method: "POST",
@@ -111,7 +108,7 @@ tags 只能从这些里多选：${TAGS.join("、")}。`;
         { role: "system", content: system },
         {
           role: "user",
-          content: `标题: ${session.title ?? "(无)"}\n时间线:\n${digest}`,
+          content: `标题: ${title}\n时间线:\n${digest}`,
         },
       ],
     }),
@@ -133,17 +130,28 @@ tags 只能从这些里多选：${TAGS.join("、")}。`;
 export async function maybeScoreAndPersist(
   session: StoredSession,
   deps: {
-    store: { updateScore: (id: string, score: Score) => StoredSession | null };
+    store: {
+      updateScore: (id: string, score: Score) => StoredSession | null;
+      setScoreAttempt: (
+        id: string,
+        status: "scored" | "no_key" | "error" | "skipped",
+        error?: string | null,
+      ) => StoredSession | null;
+    };
     apiKey: string | undefined;
     fetchImpl?: FetchLike;
     homeDir?: string;
   },
 ): Promise<{ session: StoredSession; scored: boolean; error?: string }> {
   if (!deps.apiKey) {
-    return { session, scored: false };
+    const updated =
+      deps.store.setScoreAttempt(session.id, "no_key") ?? session;
+    return { session: updated, scored: false };
   }
   if (session.score?.by === "human") {
-    return { session, scored: false };
+    const updated =
+      deps.store.setScoreAttempt(session.id, "skipped") ?? session;
+    return { session: updated, scored: false };
   }
   try {
     const score = await scoreSessionWithDeepSeek(session, {
@@ -154,13 +162,22 @@ export async function maybeScoreAndPersist(
     const updated = deps.store.updateScore(session.id, score) ?? {
       ...session,
       score,
+      scoreStatus: "scored" as const,
+      scoreError: null,
     };
     return { session: updated, scored: true };
   } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const updated =
+      deps.store.setScoreAttempt(session.id, "error", message) ?? {
+        ...session,
+        scoreStatus: "error" as const,
+        scoreError: message,
+      };
     return {
-      session,
+      session: updated,
       scored: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: message,
     };
   }
 }

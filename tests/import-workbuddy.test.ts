@@ -42,6 +42,7 @@ describe("importWorkBuddySessions", () => {
     const result = importWorkBuddySessions({
       store,
       home,
+      externalIds: [externalId],
       importedAt: "2026-11-23T00:00:00.000Z",
     });
 

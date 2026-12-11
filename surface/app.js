@@ -37,6 +37,23 @@ function escapeHtml(text) {
     .replaceAll('"', "&quot;");
 }
 
+function formatScoreLabel(session) {
+  if (session.score) {
+    return `${session.score.value}/5 · ${session.score.tags.join(" ")}（${session.score.by}）`;
+  }
+  if (session.scoreStatus === "no_key") return "未打分（无 API Key）";
+  if (session.scoreStatus === "error") {
+    return `打分失败：${session.scoreError || "未知错误"}`;
+  }
+  if (session.scoreStatus === "skipped") return "未打分（已跳过）";
+  return "未打分";
+}
+
+function formatRate(rate) {
+  if (rate == null) return "—";
+  return `${(rate * 100).toFixed(0)}%`;
+}
+
 async function refreshCandidates() {
   const { candidates } = await api("/api/candidates");
   const root = document.getElementById("candidates");
@@ -94,7 +111,7 @@ async function refreshSessions() {
   }
   root.innerHTML = sessions
     .map((s) => {
-      const score = s.score ? `${s.score.value}/5 · ${s.score.tags.join(" ")}` : "未打分";
+      const score = formatScoreLabel(s);
       return `<div class="item">
         <button type="button" class="linkish" data-id="${escapeHtml(s.id)}">
           ${escapeHtml(s.title || s.externalId)}
@@ -144,10 +161,8 @@ async function showSession(id) {
   detail.innerHTML = `
     <h3>${escapeHtml(session.title || session.externalId)}</h3>
     <p class="hint">${escapeHtml(session.workspacePath || "")}</p>
-    <p>当前评分：${
-      score
-        ? `${score.value}/5（${score.by}）· ${escapeHtml(score.tags.join("、"))}<br/>${escapeHtml(score.rationale)}`
-        : "未打分"
+    <p>当前评分：${escapeHtml(formatScoreLabel(session))}${
+      score ? `<br/>${escapeHtml(score.rationale)}` : ""
     }</p>
     <form class="score-form" id="score-form">
       <label>分数
@@ -210,13 +225,14 @@ async function refreshCompare() {
     <div class="stat"><div class="label">平均分</div><div class="value">${
       compare.averageScore == null ? "—" : compare.averageScore.toFixed(2)
     }</div></div>
-    <div class="stat"><div class="label">成功标签</div><div class="value">${compare.successCount}</div></div>
-    <div class="stat"><div class="label">翻车标签</div><div class="value">${compare.crashCount}</div></div>
+    <div class="stat"><div class="label">成功占比</div><div class="value">${formatRate(
+      compare.successRate,
+    )}</div></div>
+    <div class="stat"><div class="label">翻车占比</div><div class="value">${formatRate(
+      compare.crashRate,
+    )}</div></div>
     <div class="stat"><div class="label">花费 credit</div><div class="value">${
       compare.totalCredit == null ? "—" : compare.totalCredit
-    }</div></div>
-    <div class="stat"><div class="label">tokens</div><div class="value">${
-      compare.totalTokens == null ? "—" : compare.totalTokens
     }</div></div>
   `;
   const list = document.getElementById("compare-list");

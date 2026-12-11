@@ -10,6 +10,17 @@ export type ScoreTag =
   | "中途重来"
   | "可用但需手改";
 
+export const SCORE_TAGS: ScoreTag[] = [
+  "成功",
+  "翻车",
+  "太贵",
+  "跑偏",
+  "中途重来",
+  "可用但需手改",
+];
+
+export type ScoreStatus = "scored" | "no_key" | "error" | "skipped" | null;
+
 export type Score = {
   value: 1 | 2 | 3 | 4 | 5;
   tags: ScoreTag[];

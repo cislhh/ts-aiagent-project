@@ -6,11 +6,16 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   NormalizedSession,
   Score,
+  ScoreStatus,
   SessionSource,
   TimelineEvent,
 } from "../session/types.js";
 
-export type StoredSession = NormalizedSession & { id: string };
+export type StoredSession = NormalizedSession & {
+  id: string;
+  scoreStatus: ScoreStatus;
+  scoreError: string | null;
+};
 
 export type SessionSummary = {
   id: string;
@@ -21,6 +26,8 @@ export type SessionSummary = {
   startedAt: string | null;
   endedAt: string | null;
   score: Score | null;
+  scoreStatus: ScoreStatus;
+  scoreError: string | null;
   importedAt: string;
 };
 
@@ -32,8 +39,9 @@ export type CompareResult = {
   averageScore: number | null;
   successCount: number;
   crashCount: number;
+  successRate: number | null;
+  crashRate: number | null;
   totalCredit: number | null;
-  totalTokens: number | null;
   sessions: SessionSummary[];
 };
 
@@ -46,6 +54,11 @@ export type Store = {
   ): StoredSession | null;
   list(): SessionSummary[];
   updateScore(id: string, score: Score): StoredSession | null;
+  setScoreAttempt(
+    id: string,
+    status: Exclude<ScoreStatus, null>,
+    error?: string | null,
+  ): StoredSession | null;
   delete(id: string): boolean;
   compare(window: CompareWindow, nowMs?: number): CompareResult;
   close(): void;
@@ -61,6 +74,8 @@ type SessionRow = {
   ended_at: string | null;
   timeline_json: string;
   score_json: string | null;
+  score_status: string | null;
+  score_error: string | null;
   source_path: string;
   imported_at: string;
   adapter_version: string;
@@ -81,6 +96,8 @@ function rowToStored(row: SessionRow): StoredSession {
     endedAt: row.ended_at,
     timeline: JSON.parse(row.timeline_json) as TimelineEvent[],
     score: row.score_json ? (JSON.parse(row.score_json) as Score) : null,
+    scoreStatus: (row.score_status as ScoreStatus) ?? null,
+    scoreError: row.score_error,
     importMeta: {
       sourcePath: row.source_path,
       importedAt: row.imported_at,
@@ -89,8 +106,7 @@ function rowToStored(row: SessionRow): StoredSession {
   };
 }
 
-function rowToSummary(row: SessionRow): SessionSummary {
-  const stored = rowToStored(row);
+function toSummary(stored: StoredSession): SessionSummary {
   return {
     id: stored.id,
     source: stored.source,
@@ -100,6 +116,8 @@ function rowToSummary(row: SessionRow): SessionSummary {
     startedAt: stored.startedAt,
     endedAt: stored.endedAt,
     score: stored.score,
+    scoreStatus: stored.scoreStatus,
+    scoreError: stored.scoreError,
     importedAt: stored.importMeta.importedAt,
   };
 }
@@ -110,34 +128,20 @@ function windowStartMs(window: CompareWindow, nowMs: number): number | null {
   return nowMs - days * 24 * 3600 * 1000;
 }
 
-function sumUsage(timeline: TimelineEvent[]): {
+function sumCredit(timeline: TimelineEvent[]): {
   credit: number;
-  tokens: number;
   hasCredit: boolean;
-  hasTokens: boolean;
 } {
   let credit = 0;
-  let tokens = 0;
   let hasCredit = false;
-  let hasTokens = false;
   for (const event of timeline) {
     if (event.type !== "usage") continue;
     if (typeof event.credit === "number") {
       credit += event.credit;
       hasCredit = true;
     }
-    if (typeof event.totalTokens === "number") {
-      tokens += event.totalTokens;
-      hasTokens = true;
-    } else if (
-      typeof event.inputTokens === "number" ||
-      typeof event.outputTokens === "number"
-    ) {
-      tokens += (event.inputTokens ?? 0) + (event.outputTokens ?? 0);
-      hasTokens = true;
-    }
   }
-  return { credit, tokens, hasCredit, hasTokens };
+  return { credit, hasCredit };
 }
 
 export function defaultStorePath(home = process.env.HOME ?? os.homedir()): string {
@@ -158,6 +162,8 @@ export function openStore(dbPath: string): Store {
       ended_at TEXT,
       timeline_json TEXT NOT NULL,
       score_json TEXT,
+      score_status TEXT,
+      score_error TEXT,
       source_path TEXT NOT NULL,
       imported_at TEXT NOT NULL,
       adapter_version TEXT NOT NULL,
@@ -165,12 +171,24 @@ export function openStore(dbPath: string): Store {
     );
   `);
 
+  // migrate older DBs created before score_status columns
+  const cols = db.prepare(`PRAGMA table_info(sessions)`).all() as Array<{
+    name: string;
+  }>;
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has("score_status")) {
+    db.exec(`ALTER TABLE sessions ADD COLUMN score_status TEXT`);
+  }
+  if (!names.has("score_error")) {
+    db.exec(`ALTER TABLE sessions ADD COLUMN score_error TEXT`);
+  }
+
   const upsertStmt = db.prepare(`
     INSERT INTO sessions (
       id, source, external_id, title, workspace_path, started_at, ended_at,
-      timeline_json, score_json, source_path, imported_at, adapter_version
+      timeline_json, score_json, score_status, score_error, source_path, imported_at, adapter_version
     ) VALUES (
-      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     )
     ON CONFLICT(source, external_id) DO UPDATE SET
       title = excluded.title,
@@ -179,6 +197,8 @@ export function openStore(dbPath: string): Store {
       ended_at = excluded.ended_at,
       timeline_json = excluded.timeline_json,
       score_json = excluded.score_json,
+      score_status = excluded.score_status,
+      score_error = excluded.score_error,
       source_path = excluded.source_path,
       imported_at = excluded.imported_at,
       adapter_version = excluded.adapter_version
@@ -192,16 +212,35 @@ export function openStore(dbPath: string): Store {
     `SELECT * FROM sessions ORDER BY COALESCE(started_at, imported_at) DESC`,
   );
   const updateScoreStmt = db.prepare(
-    `UPDATE sessions SET score_json = ? WHERE id = ?`,
+    `UPDATE sessions SET score_json = ?, score_status = ?, score_error = ? WHERE id = ?`,
+  );
+  const updateAttemptStmt = db.prepare(
+    `UPDATE sessions SET score_status = ?, score_error = ? WHERE id = ?`,
   );
   const deleteStmt = db.prepare(`DELETE FROM sessions WHERE id = ?`);
 
-  return {
+  const store: Store = {
     upsert(session) {
       const existing = getByExtStmt.get(session.source, session.externalId) as
         | SessionRow
         | undefined;
       const id = existing?.id ?? randomUUID();
+      const existingStored = existing ? rowToStored(existing) : null;
+
+      let score = session.score;
+      let scoreStatus: ScoreStatus =
+        existingStored?.scoreStatus ?? (score ? "scored" : null);
+      let scoreError = existingStored?.scoreError ?? null;
+
+      if (existingStored?.score?.by === "human") {
+        score = existingStored.score;
+        scoreStatus = "scored";
+        scoreError = null;
+      } else if (score == null && existingStored?.score != null) {
+        // keep prior AI score until a new score succeeds
+        score = existingStored.score;
+      }
+
       upsertStmt.run(
         id,
         session.source,
@@ -211,13 +250,14 @@ export function openStore(dbPath: string): Store {
         session.startedAt,
         session.endedAt,
         JSON.stringify(session.timeline),
-        session.score ? JSON.stringify(session.score) : null,
+        score ? JSON.stringify(score) : null,
+        scoreStatus,
+        scoreError,
         session.importMeta.sourcePath,
         session.importMeta.importedAt,
         session.importMeta.adapterVersion,
       );
-      const row = getByIdStmt.get(id) as SessionRow;
-      return rowToStored(row);
+      return rowToStored(getByIdStmt.get(id) as SessionRow);
     },
 
     get(id) {
@@ -231,12 +271,24 @@ export function openStore(dbPath: string): Store {
     },
 
     list() {
-      const rows = listStmt.all() as SessionRow[];
-      return rows.map(rowToSummary);
+      return (listStmt.all() as SessionRow[]).map((row) =>
+        toSummary(rowToStored(row)),
+      );
     },
 
     updateScore(id, score) {
-      const result = updateScoreStmt.run(JSON.stringify(score), id);
+      const result = updateScoreStmt.run(
+        JSON.stringify(score),
+        "scored",
+        null,
+        id,
+      );
+      if (result.changes === 0) return null;
+      return this.get(id);
+    },
+
+    setScoreAttempt(id, status, error = null) {
+      const result = updateAttemptStmt.run(status, error, id);
       if (result.changes === 0) return null;
       return this.get(id);
     },
@@ -254,18 +306,7 @@ export function openStore(dbPath: string): Store {
         return Date.parse(t) >= start;
       });
 
-      const summaries = sessions.map((s) => ({
-        id: s.id,
-        source: s.source,
-        externalId: s.externalId,
-        title: s.title,
-        workspacePath: s.workspacePath,
-        startedAt: s.startedAt,
-        endedAt: s.endedAt,
-        score: s.score,
-        importedAt: s.importMeta.importedAt,
-      }));
-
+      const summaries = sessions.map(toSummary);
       const scored = sessions.filter((s) => s.score != null);
       const averageScore =
         scored.length === 0
@@ -276,32 +317,28 @@ export function openStore(dbPath: string): Store {
       let successCount = 0;
       let crashCount = 0;
       let totalCredit = 0;
-      let totalTokens = 0;
       let hasCredit = false;
-      let hasTokens = false;
 
       for (const s of sessions) {
         if (s.score?.tags.includes("成功")) successCount += 1;
         if (s.score?.tags.includes("翻车")) crashCount += 1;
-        const usage = sumUsage(s.timeline);
+        const usage = sumCredit(s.timeline);
         if (usage.hasCredit) {
           totalCredit += usage.credit;
           hasCredit = true;
         }
-        if (usage.hasTokens) {
-          totalTokens += usage.tokens;
-          hasTokens = true;
-        }
       }
 
+      const sessionCount = sessions.length;
       return {
         window,
-        sessionCount: sessions.length,
+        sessionCount,
         averageScore,
         successCount,
         crashCount,
+        successRate: sessionCount === 0 ? null : successCount / sessionCount,
+        crashRate: sessionCount === 0 ? null : crashCount / sessionCount,
         totalCredit: hasCredit ? totalCredit : null,
-        totalTokens: hasTokens ? totalTokens : null,
         sessions: summaries,
       };
     },
@@ -310,4 +347,6 @@ export function openStore(dbPath: string): Store {
       db.close();
     },
   };
+
+  return store;
 }

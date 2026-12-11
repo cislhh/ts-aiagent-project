@@ -11,7 +11,7 @@ function session(): StoredSession {
     id: "sess-1",
     source: "workbuddy",
     externalId: "11111111-1111-1111-1111-111111111111",
-    title: "Fix login",
+    title: "Fix login a@b.com",
     workspacePath: "/Users/demo/app",
     startedAt: "2023-11-14T22:13:20.000Z",
     endedAt: null,
@@ -24,6 +24,8 @@ function session(): StoredSession {
       },
     ],
     score: null,
+    scoreStatus: null,
+    scoreError: null,
     importMeta: {
       sourcePath: "/tmp/a.jsonl",
       importedAt: "2026-11-23T00:00:00.000Z",
@@ -75,10 +77,19 @@ describe("scoreSessionWithDeepSeek", () => {
 describe("maybeScoreAndPersist", () => {
   it("skips when no api key", async () => {
     const result = await maybeScoreAndPersist(session(), {
-      store: { updateScore: () => null },
+      store: {
+        updateScore: () => null,
+        setScoreAttempt: (id, status) => ({
+          ...session(),
+          id,
+          scoreStatus: status,
+          scoreError: null,
+        }),
+      },
       apiKey: undefined,
     });
     expect(result.scored).toBe(false);
+    expect(result.session.scoreStatus).toBe("no_key");
   });
 
   it("persists AI score via store", async () => {
@@ -103,8 +114,14 @@ describe("maybeScoreAndPersist", () => {
       store: {
         updateScore: (_id, score) => {
           saved.score = score;
-          return { ...session(), score };
+          return {
+            ...session(),
+            score,
+            scoreStatus: "scored",
+            scoreError: null,
+          };
         },
+        setScoreAttempt: () => null,
       },
     });
 

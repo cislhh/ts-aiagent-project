@@ -6,18 +6,9 @@ import {
   importWorkBuddySessions,
   listWorkBuddyCandidates,
 } from "../import/workbuddy.js";
-import type { Score, ScoreTag } from "../session/types.js";
+import { SCORE_TAGS, type Score, type ScoreTag } from "../session/types.js";
 import { maybeScoreAndPersist } from "../scoring/deepseek.js";
 import type { CompareWindow, Store } from "../store/index.js";
-
-const TAGS: ScoreTag[] = [
-  "成功",
-  "翻车",
-  "太贵",
-  "跑偏",
-  "中途重来",
-  "可用但需手改",
-];
 
 export type HostDeps = {
   store: Store;
@@ -88,6 +79,9 @@ export function createHostServer(deps: HostDeps): http.Server {
         const body = (await readJson(req)) as {
           externalIds?: string[];
         };
+        if (!Array.isArray(body.externalIds) || body.externalIds.length === 0) {
+          return json(res, 400, { error: "externalIds_required" });
+        }
         const result = importWorkBuddySessions({
           store: deps.store,
           home: deps.workbuddyHome,
@@ -100,17 +94,7 @@ export function createHostServer(deps: HostDeps): http.Server {
             apiKey: deps.apiKey,
             fetchImpl: deps.fetchImpl,
           });
-          imported.push({
-            ...scored.session,
-            scoreStatus: scored.scored
-              ? "scored"
-              : scored.error
-                ? "error"
-                : deps.apiKey
-                  ? "skipped"
-                  : "no_key",
-            scoreError: scored.error ?? null,
-          });
+          imported.push(scored.session);
         }
         return json(res, 200, { imported, skipped: result.skipped });
       }
@@ -152,7 +136,9 @@ export function createHostServer(deps: HostDeps): http.Server {
           return json(res, 400, { error: "invalid_value" });
         }
         const tags = Array.isArray(body.tags)
-          ? body.tags.filter((t): t is ScoreTag => TAGS.includes(t as ScoreTag))
+          ? body.tags.filter((t): t is ScoreTag =>
+              SCORE_TAGS.includes(t as ScoreTag),
+            )
           : [];
         const rationale =
           typeof body.rationale === "string" ? body.rationale : "";

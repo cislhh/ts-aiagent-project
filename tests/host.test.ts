@@ -67,6 +67,13 @@ describe("host HTTP", () => {
     expect(imported.imported[0].scoreStatus).toBe("no_key");
     const id = imported.imported[0].id as string;
 
+    const emptyImport = await fetch(`${base}/api/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(emptyImport.status).toBe(400);
+
     const listed = await fetch(`${base}/api/sessions`).then((r) => r.json());
     expect(listed.sessions).toHaveLength(1);
 
@@ -95,6 +102,8 @@ describe("host HTTP", () => {
     expect(compare.compare.sessionCount).toBe(1);
     expect(compare.compare.averageScore).toBe(5);
     expect(compare.compare.successCount).toBe(1);
+    expect(compare.compare.successRate).toBe(1);
+    expect(compare.compare.crashRate).toBe(0);
 
     const page = await fetch(`${base}/`).then((r) => r.text());
     expect(page).toContain("编码代理可观测性");

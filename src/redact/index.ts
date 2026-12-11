@@ -26,18 +26,3 @@ export function redactText(input: string, options: RedactOptions = {}): string {
   });
   return out;
 }
-
-export function redactJsonValue(value: unknown, options: RedactOptions = {}): unknown {
-  if (typeof value === "string") return redactText(value, options);
-  if (Array.isArray(value)) {
-    return value.map((item) => redactJsonValue(item, options));
-  }
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = redactJsonValue(v, options);
-    }
-    return out;
-  }
-  return value;
-}

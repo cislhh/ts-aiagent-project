@@ -134,14 +134,37 @@ describe("openStore", () => {
     expect(week.averageScore).toBe(5);
     expect(week.successCount).toBe(1);
     expect(week.crashCount).toBe(0);
+    expect(week.successRate).toBe(1);
+    expect(week.crashRate).toBe(0);
     expect(week.totalCredit).toBe(3);
-    expect(week.totalTokens).toBe(100);
 
     const all = store.compare("all");
     expect(all.sessionCount).toBe(2);
     expect(all.averageScore).toBe(3);
     expect(all.successCount).toBe(1);
     expect(all.crashCount).toBe(1);
+    expect(all.successRate).toBe(0.5);
+    expect(all.crashRate).toBe(0.5);
+    store.close();
+  });
+
+  it("preserves human score on direct upsert with null score", () => {
+    const store = openStore(tempDb());
+    const stored = store.upsert(sampleSession());
+    store.updateScore(stored.id, {
+      value: 2,
+      tags: ["翻车"],
+      rationale: "人改",
+      by: "human",
+    });
+    const again = store.upsert(sampleSession({ score: null, title: "Refreshed" }));
+    expect(again.title).toBe("Refreshed");
+    expect(again.score).toEqual({
+      value: 2,
+      tags: ["翻车"],
+      rationale: "人改",
+      by: "human",
+    });
     store.close();
   });
 });
